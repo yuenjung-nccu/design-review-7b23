@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-TW">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>設計審閱｜第二版</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3ec;color:#102941;font:16px/1.6 system-ui,sans-serif;display:grid;height:100vh;height:100dvh;grid-template-rows:auto 1fr}
+[hidden]{display:none!important}form{margin:auto;width:min(86%,390px);grid-row:1/3;border-top:2px solid;padding:28px 0}
+h1{font:600 34px Georgia,"Noto Serif TC",serif;letter-spacing:.1em;margin:12px 0 32px}small{font:13px Georgia;letter-spacing:.18em;color:#845626}
+button,input{font:inherit;padding:12px;border:1px solid #9a9b97}form input,form button{display:block;width:100%;margin:10px 0 18px}
+button{background:#102941;color:white;cursor:pointer}button:focus-visible{outline:3px solid #cf7b27}
+nav{display:flex;align-items:center;background:#f6f3ec;border-bottom:1px solid #ccc}
+nav button{border:0;background:none;color:#102941;padding:0 16px;min-height:44px;font-size:14px}
+nav button[aria-pressed=true]{box-shadow:inset 0 -3px #946b27;background:#eae3d5;font-weight:bold}
+#lock{margin-left:auto}iframe{width:100%;height:100%;border:0;min-height:0}
+output{color:#9d340e} @media(max-width:440px){nav button{font-size:13px;padding:0 7px}}
+</style>
+<form>
+<small>DESIGN REVIEW　 /　 02</small><h1>網站設計審閱</h1>
+<label for="pw">審閱密碼</label>
+<input type="password" id="pw" required autocomplete="off" autocapitalize="none">
+<button>開啟預覽 →</button>
+<output role="status">僅供審閱，請勿轉傳。重新整理後需再次輸入密碼。</output>
+</form>
+<nav hidden><button id="a"></button><button id="b"></button><button id="lock">鎖定</button></nav>
+<script>
+const form=document.querySelector('form'), nav=document.querySelector('nav')
+const [a,b,lock]=nav.children
+let data, frame
+function show(state){
+  const {file,hash,cover}=state
+  a.setAttribute('aria-pressed',cover==='index')
+  b.setAttribute('aria-pressed',cover==='journal')
+  frame?.remove()
+  const pane=frame=document.createElement('iframe')
+  pane.title='網站預覽'
+  const css=data.css+(/^(index|journal)\./.test(file)?data.cover:'')
+  const script=data.js.replaceAll('location.hash',JSON.stringify(hash))
+  pane.srcdoc=data.pages[file]
+    .replace(/<link rel="stylesheet"[^>]+>/g,'')
+    .replace('</head>',()=>'<style>'+css+'</style></head>')
+    .replace(/src="[^"]+\.webp"/,'src="data:image/webp;base64,'+data.photo+'"')
+    .replace('<script src="../prototype/site.js"><\/script>',()=>'<script>'+script+'<\/script>')
+  pane.onload=()=>{
+    const doc=pane.contentDocument
+    doc.getElementById(hash.slice(1))?.scrollIntoView()
+    doc.addEventListener('click',e=>{
+      const link=e.target.closest('a')
+      if(!link)return
+      const href=link.getAttribute('href')
+      if(href.startsWith('https://')){link.target='_blank';link.rel='noopener noreferrer';return}
+      e.preventDefault()
+      const [page,anchor]=href.split('#')
+      if(!page && anchor){
+        const dest=doc.getElementById(anchor)
+        dest?.scrollIntoView()
+        dest?.focus({preventScroll:true})
+        const lang=doc.getElementById('language')
+        lang.href=lang.getAttribute('href').split('#')[0]+'#'+anchor
+        return
+      }
+      if(Object.hasOwn(data.pages,page))go(page,anchor?'#'+anchor:'')
+    })
+  }
+  document.body.append(pane)
+}
+function go(file,hash=''){
+  const cover=/^(index|journal)\./.test(file)?file.split('.')[0]:history.state.cover
+  history.pushState({file,hash,cover},'')
+  show(history.state)
+}
+window.onpopstate=()=>{if(data&&history.state)show(history.state)}
+window.onpageshow=e=>{if(e.persisted)location.reload()}
+lock.onclick=()=>location.reload()
+a.onclick=()=>go('index.html')
+b.onclick=()=>go('journal.html')
+form.onsubmit=async e=>{
+  e.preventDefault()
+  const input=form.querySelector('input'), status=form.querySelector('output')
+  const password=new TextEncoder().encode(input.value.trim())
+  input.value=''
+  const button=form.querySelector('button')
+  button.disabled=true
+  status.textContent='正在解鎖…'
+  try{
+    const res=await fetch('payload.bin',{cache:'no-store'})
+    if(!res.ok)throw Error()
+    const buf=new Uint8Array(await res.arrayBuffer())
+    const raw=await crypto.subtle.importKey('raw',password,'PBKDF2',false,['deriveKey'])
+    const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:buf.slice(0,16),iterations:600000,hash:'SHA-256'},raw,{name:'AES-GCM',length:256},false,['decrypt'])
+    const text=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(16,28)},key,buf.slice(28))
+    data=JSON.parse(new TextDecoder().decode(text))
+    form.remove()
+    nav.hidden=false
+    a.textContent=data.labels[0]
+    b.textContent=data.labels[1]
+    history.replaceState({file:'index.html',hash:'',cover:'index'},'')
+    show(history.state)
+  }catch(err){
+    status.textContent=err.name==='OperationError'?'密碼不符，請再試一次。':'無法開啟，請確認網路與瀏覽器後重試。'
+    button.disabled=false
+    input.focus()
+  }
+}
+</script>
+</html>
